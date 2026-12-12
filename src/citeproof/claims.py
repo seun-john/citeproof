@@ -12,12 +12,29 @@ from typing import Any
 
 from .core import InputError, coverage, finding, report, require
 
-NUMBER = re.compile(r"(?<![\w.])[+-]?\d[\d,]*(?:\.\d+)?\s?%?")
+# A number: an optional sign, then either thousands separated by spaces ("1 200", as
+# journals print them) or ordinary digits with commas, an optional decimal part, and APA's
+# leading-dot form (".03"); then an optional percent sign.
+SPACES = " \u00a0\u2009\u202f"
+NUMBER = re.compile(
+    rf"(?<![\w.])[+-]?(?:\d{{1,3}}(?:[{SPACES}]\d{{3}})+(?![\d,]|\.\d)(?:\.\d+)?"
+    r"|(?:\d[\d,]*)?\.?\d+)\s?%?"
+)
+# A minus sign (U+2212) or an en dash used as one, before a digit and not between two numbers.
+MINUS = re.compile(r"(?<![\w.])[\u2212\u2013\u2012\u2010](?=\.?\d)")
+PERCENT_WORDS = re.compile(r"(\d)\s*(?:per\s?cent|percent|pct)\b", re.I)
+
+
+def _plain(text: str) -> str:
+    """Turn typographic signs and words into the forms the number pattern reads."""
+    text = MINUS.sub("-", text)
+    return PERCENT_WORDS.sub(r"\1%", text)
 
 
 def normalise_number(raw: str) -> str:
-    """12.50%, 12.5 % and 12.5% are the same number; so are 1,000 and 1000."""
-    text = raw.replace(",", "").replace(" ", "")
+    """12.50%, 12.5 % and 12.5% are the same number; so are 1,000, 1 000 and 1000, and
+    .03 and 0.03."""
+    text = re.sub(rf"[,{SPACES}]", "", raw)
     percent = text.endswith("%")
     try:
         value = float(text.rstrip("%"))
@@ -27,11 +44,32 @@ def normalise_number(raw: str) -> str:
 
 
 def numbers(text: str) -> Counter[str]:
-    return Counter(normalise_number(m.group()) for m in NUMBER.finditer(text))
+    return Counter(normalise_number(m.group()) for m in NUMBER.finditer(_plain(text)))
+
+
+TYPOGRAPHY = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u2032": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u2033": '"',
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2212": "-",
+    }
+)
 
 
 def _squash(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    """Case, spacing, curly quotes and dashes do not stop an exact match."""
+    return re.sub(r"\s+", " ", text.translate(TYPOGRAPHY)).strip().casefold()
 
 
 def claimtrace(data: dict[str, Any]) -> dict[str, Any]:
