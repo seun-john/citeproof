@@ -30,6 +30,10 @@ def _from_bibtex(args: argparse.Namespace, data: Any) -> dict[str, Any]:
     target = Path(args.input_out)
     if target.resolve() == path.resolve():
         raise InputError("--input-out must not overwrite the .bib file")
+    if any(
+        other and Path(other).resolve() == target.resolve() for other in (args.output, args.html)
+    ):
+        raise InputError("--input-out must not be the same file as --output or --html")
     skeleton = {
         "references": refs,
         "catalogue": [],

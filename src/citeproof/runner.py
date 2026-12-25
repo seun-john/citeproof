@@ -9,6 +9,7 @@ import json
 import sqlite3
 import sys
 import zipfile
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +44,11 @@ def render_html(result: dict[str, Any]) -> str:
     payload = html.escape(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     cov = result.get("coverage")
     coverage_line = f"<p>{html.escape(describe_coverage(cov))}</p>" if cov else ""
+    counts = Counter(str(f["status"]) for f in result["findings"])
+    summary = ", ".join(
+        f"{n} {status}" for status, n in sorted(counts.items(), key=lambda kv: -kv[1])
+    )
+    summary_line = f"<p><strong>Summary:</strong> {html.escape(summary)}</p>" if counts else ""
     style = (
         "body{font:16px system-ui;background:#f5f7fb;color:#17253d;margin:40px auto;"
         "max-width:1100px;padding:0 20px}h1{color:#234e70}table{width:100%;"
@@ -55,7 +61,7 @@ def render_html(result: dict[str, Any]) -> str:
         '<meta name="viewport" content="width=device-width">'
         f"<title>{title} report</title><style>{style}</style>"
         f"<h1>{title}</h1><small>CiteProof {html.escape(VERSION)}</small>"
-        f"{coverage_line}"
+        f"{summary_line}{coverage_line}"
         f"<table><tr><th>Status</th><th>Observation</th></tr>{rows}</table>"
         f"<h2>Evidence and scope</h2><pre>{payload}</pre></html>"
     )

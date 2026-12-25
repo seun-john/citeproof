@@ -7,12 +7,65 @@ It does not expand @string macros or cross-references, and it ignores @comment a
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from .core import InputError
 
 ENTRY = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.S)
 SKIP = {"comment", "preamble", "string"}
+
+
+# LaTeX accent commands and the Unicode combining mark each stands for.
+ACCENTS = {
+    "'": "\u0301",
+    "`": "\u0300",
+    '"': "\u0308",
+    "^": "\u0302",
+    "~": "\u0303",
+    ".": "\u0307",
+    "=": "\u0304",
+    "d": "\u0323",
+    "c": "\u0327",
+    "u": "\u0306",
+    "v": "\u030c",
+    "H": "\u030b",
+    "b": "\u0331",
+    "k": "\u0328",
+}
+ACCENT = re.compile(
+    r"""\\(?:(['`"^~.=])|([dcuvHbk])(?=[\s{]))\s*(?:\{\s*(\\[ij]|[A-Za-z])\s*\}|(\\[ij]|[A-Za-z]))"""
+)
+
+
+def _accents(text: str) -> str:
+    """Ad{\\'e}bayo, Ad\\'{e}bayo and Ol\\d{o} become Adébayo and Olọ."""
+
+    def repl(m: re.Match[str]) -> str:
+        letter = (m.group(3) or m.group(4)).lstrip("\\")
+        return letter + ACCENTS[m.group(1) or m.group(2)]
+
+    return unicodedata.normalize("NFC", ACCENT.sub(repl, text))
+
+
+def _clean(value: str) -> str:
+    return re.sub(r"\s+", " ", _accents(value).replace("{", "").replace("}", "")).strip()
+
+
+def _split_authors(value: str) -> list[str]:
+    """Split on ' and ' outside braces only: {Food and Agriculture Organization} is one author."""
+    names, depth, start = [], 0, 0
+    for m in re.finditer(r"[{}]|\s+and\s+", value):
+        token = m.group()
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+        elif depth == 0:
+            names.append(value[start : m.start()])
+            start = m.end()
+    names.append(value[start:])
+    return [n for n in (_clean(n) for n in names) if n]
 
 
 def _balanced(text: str, start: int) -> int:
@@ -50,7 +103,7 @@ def _fields(body: str) -> dict[str, str]:
             if not m2:
                 break
             end, value = m2.end(), m2.group().strip()
-        fields[name] = re.sub(r"\s+", " ", value.replace("{", "").replace("}", "")).strip()
+        fields[name] = value  # braces are kept until the author list has been split
         pos = end
     return fields
 
@@ -66,17 +119,15 @@ def parse_bibtex(text: str) -> list[dict[str, Any]]:
         fields = _fields(text[m.end() : end - 1])
         ref: dict[str, Any] = {"id": m.group(2)}
         if "title" in fields:
-            ref["title"] = fields["title"]
+            ref["title"] = _clean(fields["title"])
         if "author" in fields:
-            ref["authors"] = [
-                a.strip() for a in re.split(r"\s+and\s+", fields["author"]) if a.strip()
-            ]
+            ref["authors"] = _split_authors(fields["author"])
         if "year" in fields:
-            ref["year"] = fields["year"]
-        journal = fields.get("journal") or fields.get("booktitle")
+            ref["year"] = _clean(fields["year"])
+        journal = _clean(fields.get("journal") or fields.get("booktitle") or "")
         if journal:
             ref["journal"] = journal
         if "doi" in fields:
-            ref["doi"] = fields["doi"]
+            ref["doi"] = _clean(fields["doi"])
         refs.append(ref)
     return refs

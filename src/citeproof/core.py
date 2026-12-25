@@ -7,6 +7,7 @@ import json
 import math
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -45,13 +46,17 @@ def file_digest(path: Path) -> str:
 
 
 def load(path: str | Path) -> Any:
-    """Read a UTF-8 JSON file, rejecting NaN and Infinity."""
+    """Read a JSON file (UTF-8, with or without a BOM, or UTF-16), rejecting NaN and Infinity."""
 
     def reject(value: str) -> Any:
         raise InputError(f"Non-finite JSON number: {value}")
 
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=reject)
+        raw = Path(path).read_bytes()
+        # Windows tools save JSON with a byte-order mark (Notepad, Excel habits) or as UTF-16
+        # (PowerShell Out-File); both are the same JSON.
+        encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+        return json.loads(raw.decode(encoding), parse_constant=reject)
     except json.JSONDecodeError as exc:
         raise InputError(f"{path}: invalid JSON ({exc})") from exc
     except (OSError, UnicodeError) as exc:
@@ -159,8 +164,14 @@ def describe_coverage(block: dict[str, Any]) -> str:
 
 
 def norm(value: Any) -> str:
-    """Case-folded text with punctuation and runs of whitespace collapsed."""
-    return re.sub(r"\W+", " ", str(value).casefold()).strip()
+    """Case-folded text with accents, punctuation and runs of whitespace removed.
+
+    Text pasted from a PDF or a Mac is often in decomposed form (an accent stored as a
+    separate mark), and tone-marked Yoruba names always carry such marks; dropping them makes
+    'Adébáyọ̀' and 'Adebayo' compare equal in either form."""
+    text = unicodedata.normalize("NFKD", str(value))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"\W+", " ", text.casefold()).strip()
 
 
 @contextmanager
